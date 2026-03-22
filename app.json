@@ -6,12 +6,19 @@
     "scheme": "quanta",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0d0d0d"
+    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.personal.quanta"
     },
     "android": {
       "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#0d0d0d"
       },
       "package": "com.personal.quanta"
