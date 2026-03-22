@@ -18,6 +18,112 @@ function safeNumber(value: unknown): number | null {
   return isNaN(n) ? null : n;
 }
 
+// --- Crumb yönetimi ---
+let cachedCrumb: string | null = null;
+let sessionInitialized = false;
+
+async function initSession(): Promise<void> {
+  if (sessionInitialized) return;
+
+  // Ziyaret edilecek URL'ler sırası ile denenir
+  const sessionUrls = [
+    'https://finance.yahoo.com/quote/THYAO.IS/',
+    'https://finance.yahoo.com/',
+    'https://fc.yahoo.com',
+  ];
+
+  for (const url of sessionUrls) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      try {
+        // Desktop Chrome UA — Yahoo Finance mobile UA'ya full page vermez
+        const res = await fetch(url, {
+          headers: {
+            ...HEADERS,
+            'User-Agent':
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          },
+          signal: controller.signal,
+        });
+        console.log('[YF] Session init:', url, '->', res.status);
+        break; // başarılı — döngüyü kır
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    } catch (e) {
+      console.log('[YF] Session init failed for:', url, e);
+      // bir sonraki URL'yi dene
+    }
+  }
+
+  sessionInitialized = true;
+}
+
+async function fetchCrumb(): Promise<string> {
+  await initSession();
+
+  const crumbUrls = [
+    `${BASE_URL}/v1/test/getcrumb`,
+    `${BASE_URL_2}/v1/test/getcrumb`,
+  ];
+
+  const crumbHeaders = {
+    ...HEADERS,
+    'User-Agent':
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    Accept: 'text/plain,application/json,*/*',
+  };
+
+  for (const url of crumbUrls) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(url, { headers: crumbHeaders, signal: controller.signal });
+        console.log('[YF] Crumb endpoint status:', url, '->', res.status);
+        if (res.ok) {
+          const text = (await res.text()).trim();
+          console.log('[YF] Crumb raw response:', JSON.stringify(text));
+          // Geçerli crumb: HTML değil, boş değil, makul uzunluk
+          if (text && !text.startsWith('<') && text.length > 0 && text.length < 50) {
+            return text;
+          }
+        }
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    } catch {
+      // bir sonraki URL'yi dene
+    }
+  }
+
+  throw new Error('Yahoo Finance crumb alınamadı');
+}
+
+async function getCrumb(): Promise<string> {
+  if (cachedCrumb) {
+    console.log('[YF] Crumb cache hit:', cachedCrumb);
+    return cachedCrumb;
+  }
+  console.log('[YF] Fetching crumb...');
+  try {
+    cachedCrumb = await fetchCrumb();
+    console.log('[YF] Crumb fetched:', cachedCrumb);
+    return cachedCrumb;
+  } catch (e) {
+    console.log('[YF] Crumb fetch failed:', e);
+    throw e;
+  }
+}
+
+function invalidateCrumb() {
+  cachedCrumb = null;
+  sessionInitialized = false; // session'ı da sıfırla
+}
+// --- /Crumb yönetimi ---
+
 // Fetch wrapper — önce query1 dener, başarısız olursa query2
 async function fetchWithFallback(path: string): Promise<unknown> {
   const urls = [
@@ -28,10 +134,13 @@ async function fetchWithFallback(path: string): Promise<unknown> {
   let lastError: Error | null = null;
 
   for (const url of urls) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
     try {
       const response = await fetch(url, {
         headers: HEADERS,
-        signal: AbortSignal.timeout(10000),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
@@ -41,6 +150,8 @@ async function fetchWithFallback(path: string): Promise<unknown> {
       return await response.json();
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -121,6 +232,35 @@ export async function fetchMultipleQuotes(
   return results;
 }
 
+// v10/quoteSummary için crumb'lı fetch (401 → crumb sıfırla → tekrar dene)
+async function fetchSummaryWithCrumb(yahooTicker: string, modules: string): Promise<unknown> {
+  const path = (crumb: string) =>
+    `/v10/finance/quoteSummary/${encodeURIComponent(yahooTicker)}?modules=${modules}&lang=en-US&region=TR&crumb=${encodeURIComponent(crumb)}`;
+
+  let crumb: string;
+  try {
+    crumb = await getCrumb();
+  } catch {
+    // Crumb alınamazsa crumbsuz dene (bazı durumlarda hâlâ çalışır)
+    return fetchWithFallback(
+      `/v10/finance/quoteSummary/${encodeURIComponent(yahooTicker)}?modules=${modules}&lang=en-US&region=TR`
+    );
+  }
+
+  try {
+    return await fetchWithFallback(path(crumb));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('401') || msg.includes('403')) {
+      // Crumb expired — yenile ve tekrar dene
+      invalidateCrumb();
+      const freshCrumb = await getCrumb();
+      return fetchWithFallback(path(freshCrumb));
+    }
+    throw err;
+  }
+}
+
 // Detaylı finansal veriler
 export async function fetchStockFinancials(ticker: string): Promise<StockFinancials> {
   const yahooTicker = toYahooTicker(ticker);
@@ -135,9 +275,7 @@ export async function fetchStockFinancials(ticker: string): Promise<StockFinanci
 
   try {
     const [summaryData, quoteData] = await Promise.all([
-      fetchWithFallback(
-        `/v10/finance/quoteSummary/${encodeURIComponent(yahooTicker)}?modules=${modules}&lang=en-US&region=TR`
-      ) as Promise<any>,
+      fetchSummaryWithCrumb(yahooTicker, modules) as Promise<any>,
       fetchWithFallback(
         `/v8/finance/chart/${encodeURIComponent(yahooTicker)}?interval=1d&range=1d`
       ) as Promise<any>,
@@ -258,7 +396,8 @@ export async function searchStocks(query: string): Promise<Array<{ ticker: strin
       `/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=20&newsCount=0&listsCount=0&enableFuzzyQuery=false&enableNavLinks=false&enableEnhancedTrivialQuery=true`
     ) as any;
 
-    const quotes = data?.finance?.result?.[0]?.quotes ?? [];
+    // Response yapısı: { quotes: [...], ... } — finance.result değil
+    const quotes = (data as any)?.quotes ?? (data as any)?.finance?.result?.[0]?.quotes ?? [];
 
     return quotes
       .filter((q: any) => {

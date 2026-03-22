@@ -1,15 +1,11 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 import { Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/hooks/useTheme';
 
-// Basit SVG-free ikonlar için Text bazlı çözüm
-function TabIcon({ label, focused, color }: { label: string; focused: boolean; color: string }) {
-  return null; // Label zaten gösterildiği için icon'u gizle
-}
-
 export default function TabLayout() {
-  const { colors, typography } = useTheme();
+  const { colors } = useTheme();
 
   return (
     <Tabs
@@ -17,18 +13,14 @@ export default function TabLayout() {
         headerShown: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textMuted,
+        tabBarShowLabel: false,
         tabBarStyle: {
           backgroundColor: colors.tabBar,
           borderTopColor: colors.tabBarBorder,
           borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 82 : 60,
-          paddingBottom: Platform.OS === 'ios' ? 24 : 8,
+          height: Platform.OS === 'ios' ? 72 : 56,
+          paddingBottom: Platform.OS === 'ios' ? 20 : 6,
           paddingTop: 8,
-        },
-        tabBarLabelStyle: {
-          fontSize: typography.xs,
-          fontWeight: '500',
-          letterSpacing: 0.2,
         },
       }}
     >
@@ -36,21 +28,39 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'BIST 30',
-          tabBarLabel: 'Ana Sayfa',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'bar-chart' : 'bar-chart-outline'}
+              size={24}
+              color={color}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="search"
         options={{
           title: 'Ara',
-          tabBarLabel: 'Arama',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'search' : 'search-outline'}
+              size={24}
+              color={color}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="favorites"
         options={{
           title: 'Favoriler',
-          tabBarLabel: 'Favoriler',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'star' : 'star-outline'}
+              size={24}
+              color={color}
+            />
+          ),
         }}
       />
     </Tabs>
